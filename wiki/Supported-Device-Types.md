@@ -1523,6 +1523,12 @@ A single irrigation/shower/faucet valve exposed as a HomeKit Valve, with an opti
 
     /* Longest duration offered to HomeKit, in seconds; match the device's
        countdown limit. Only used with dpCountdown. Default: 3600 */
-    "maxDuration": 7200
+    "maxDuration": 7200,
+
+    /* Extra switches, one per run length in seconds, named "<name> 30 min" etc.
+       Turning one on starts a run of that length (Home automations and scenes can
+       use switches, but not valves); turning it off stops the run. A switch shows
+       on only for the run it started. Only used with dpCountdown. Default: none */
+    "runSwitches": [1800, 3600, 5400]
 }
 ```
