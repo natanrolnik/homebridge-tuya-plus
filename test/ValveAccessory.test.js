@@ -39,6 +39,9 @@ function makeService(uuid, displayName, subtype) {
             return chars[type.UUID];
         },
         setCharacteristic() { return this; },
+        optionalCharacteristics: [],
+        testCharacteristic(type) { return this.optionalCharacteristics.includes(type.UUID) || !!chars[type.UUID]; },
+        addOptionalCharacteristic(type) { this.optionalCharacteristics.push(type.UUID); },
     };
 }
 
@@ -219,90 +222,74 @@ describe('ValveAccessory — native countdown (dpCountdown)', () => {
 });
 
 describe('ValveAccessory — run switches', () => {
-    const SWITCHES = { ...NATIVE, runSwitches: [1800, 3600, 5400] };
+    const SWITCHES = { ...NATIVE, runSwitches: [1800, 5400] };
     const on = (runSwitch, seconds) => runSwitch(seconds).getCharacteristic(Characteristic.On);
+    const configuredName = (runSwitch, seconds) => runSwitch(seconds).getCharacteristic(Characteristic.ConfiguredName);
 
-    test('adds a named switch per run length', () => {
+    afterEach(() => jest.useRealTimers());
+
+    test('adds a switch per run length, named so the Home app shows the duration', () => {
         const { accessory, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
 
         const switches = accessory.services.filter(s => s.UUID === Service.Switch.UUID);
-        expect(switches.map(s => s.subtype)).toEqual(['run 1800', 'run 3600', 'run 5400']);
+        expect(switches.map(s => s.subtype)).toEqual(['run 1800', 'run 5400']);
         expect(runSwitch(5400).displayName).toBe('Boiler 90 min');
+        expect(configuredName(runSwitch, 5400).value).toBe('Boiler 90 min');
+        expect(runSwitch(5400).optionalCharacteristics).toContain(Characteristic.ConfiguredName.UUID);
     });
 
-    test('turning a switch on starts a run of its length on the device', async () => {
+    test('keeps a name the user set in the Home app', () => {
+        const { runSwitch, accessory } = makeHarness({ '1': false }, SWITCHES, { runSwitchNames: { 1800: 'Quick shower' } });
+        expect(configuredName(runSwitch, 1800).value).toBe('Quick shower');
+
+        configuredName(runSwitch, 5400)._handlers.set('Long bath');
+        expect(accessory.context.runSwitchNames[5400]).toBe('Long bath');
+    });
+
+    test('turning a switch on starts a run of its length, then the switch flips back off', async () => {
+        jest.useFakeTimers();
         const { device, char, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
 
-        await on(runSwitch, 3600).triggerSet(true);
-
-        expect(device.update).toHaveBeenCalledWith({ '1': true, '7': 3600 });
-        expect(on(runSwitch, 3600).value).toBe(true);
-        expect(on(runSwitch, 1800).value).toBe(false);
-        expect(char(Characteristic.RemainingDuration).value).toBe(3600);
-    });
-
-    test('switching to another length moves the run to it', async () => {
-        const { device, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
-        await on(runSwitch, 1800).triggerSet(true);
-
+        on(runSwitch, 5400).value = true;
         await on(runSwitch, 5400).triggerSet(true);
 
-        expect(device.update).toHaveBeenLastCalledWith({ '1': true, '7': 5400 });
-        expect(on(runSwitch, 1800).value).toBe(false);
-        expect(on(runSwitch, 5400).value).toBe(true);
+        expect(device.update).toHaveBeenCalledWith({ '1': true, '7': 5400 });
+        expect(char(Characteristic.InUse).value).toBe(1);
+        expect(char(Characteristic.RemainingDuration).value).toBe(5400);
+
+        jest.advanceTimersByTime(1000);
+        expect(on(runSwitch, 5400).value).toBe(false);
+        expect(on(runSwitch, 5400).triggerGet()).toBe(false);
     });
 
-    test('turning the running switch off stops the boiler', async () => {
-        const { device, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
+    test('a switch during a run restarts it with its own length', async () => {
+        const { device, runSwitch } = makeHarness({ '1': true, '7': 600 }, SWITCHES);
+
         await on(runSwitch, 1800).triggerSet(true);
+
+        expect(device.update).toHaveBeenCalledWith({ '1': true, '7': 1800 });
+    });
+
+    test('turning a switch off does nothing (it is already off)', async () => {
+        const { device, char, runSwitch } = makeHarness({ '1': true, '7': 600 }, SWITCHES);
 
         await on(runSwitch, 1800).triggerSet(false);
 
-        expect(device.update).toHaveBeenLastCalledWith({ '1': false });
-        expect(on(runSwitch, 1800).value).toBe(false);
-    });
-
-    test('turning off a switch that is not running leaves the boiler alone', async () => {
-        const { device, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
-        await on(runSwitch, 1800).triggerSet(true);
-        device.update.mockClear();
-
-        await on(runSwitch, 3600).triggerSet(false);
-
         expect(device.update).not.toHaveBeenCalled();
-        expect(on(runSwitch, 1800).value).toBe(true);
+        expect(char(Characteristic.InUse).value).toBe(1);
     });
 
-    test('runs started elsewhere leave every switch off', () => {
+    test('a failed write surfaces as No Response', async () => {
         const { device, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
+        device.update.mockReturnValue(false);
 
-        device.emitChange({ '1': true, '7': 1800 });
-
-        [1800, 3600, 5400].forEach(seconds => expect(on(runSwitch, seconds).value).toBe(false));
-    });
-
-    test('the switch turns off when the device ends the run', async () => {
-        const { device, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
-        await on(runSwitch, 1800).triggerSet(true);
-
-        device.emitChange({ '1': false, '7': 0 });
-
-        expect(on(runSwitch, 1800).value).toBe(false);
-    });
-
-    test('starting from the valve releases the switch', async () => {
-        const { char, runSwitch } = makeHarness({ '1': false, '7': 0 }, SWITCHES);
-        await on(runSwitch, 1800).triggerSet(true);
-
-        await char(Characteristic.Active).triggerSet(1);
-
-        expect(on(runSwitch, 1800).value).toBe(false);
+        await expect(on(runSwitch, 1800).triggerSet(true)).rejects.toBeInstanceOf(HAP.HapStatusError);
     });
 
     test('removes switches no longer configured from a cached accessory', () => {
-        const stale = makeService(Service.Switch.UUID, 'Boiler 10 min', 'run 600');
+        const stale = makeService(Service.Switch.UUID, 'Boiler 60 min', 'run 3600');
         const unrelated = makeService(Service.Switch.UUID, 'Other', 'switch 1');
-        const { accessory } = makeHarness({ '1': false }, { ...NATIVE, runSwitches: [1800] }, {}, [stale, unrelated]);
+        const { accessory } = makeHarness({ '1': false }, SWITCHES, {}, [stale, unrelated]);
 
         expect(accessory.services).not.toContain(stale);
         expect(accessory.services).toContain(unrelated);
