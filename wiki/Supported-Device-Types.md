@@ -1528,7 +1528,9 @@ A single irrigation/shower/faucet valve exposed as a HomeKit Valve, with an opti
     /* Extra switches, one per run length in seconds, named "<name> 30 min" etc.
        Turning one on starts a run of that length (Home automations and scenes can
        use switches, but not valves). They're momentary: they flip back off and
-       only the valve shows the run. Only used with dpCountdown. Default: none */
+       only the valve shows the run. They're kept shortest first: adding a shorter
+       one later recreates the longer ones, so Home sees those as new.
+       Only used with dpCountdown. Default: none */
     "runSwitches": [1800, 5400]
 }
 ```

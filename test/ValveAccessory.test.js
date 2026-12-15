@@ -296,6 +296,26 @@ describe('ValveAccessory — run switches', () => {
         expect(accessory.getServiceById(Service.Switch, 'run 1800')).toBeDefined();
     });
 
+    test('keeps the switches in ascending order, recreating the ones that would land out of order', () => {
+        const first = makeService(Service.Switch.UUID, 'Boiler 30 min', 'run 1800');
+        const later = makeService(Service.Switch.UUID, 'Boiler 90 min', 'run 5400');
+        const longest = makeService(Service.Switch.UUID, 'Boiler 120 min', 'run 7200');
+        const { accessory } = makeHarness({ '1': false }, { ...NATIVE, runSwitches: [7200, 3000, 1800, 5400] }, {}, [first, later, longest]);
+
+        const runSwitches = accessory.services.filter(s => s.UUID === Service.Switch.UUID);
+        expect(runSwitches.map(s => s.subtype)).toEqual(['run 1800', 'run 3000', 'run 5400', 'run 7200']);
+        expect(runSwitches[0]).toBe(first);
+        expect(runSwitches).not.toContain(later);
+        expect(runSwitches).not.toContain(longest);
+    });
+
+    test('switches already in order are left alone', () => {
+        const first = makeService(Service.Switch.UUID, 'Boiler 30 min', 'run 1800');
+        const second = makeService(Service.Switch.UUID, 'Boiler 90 min', 'run 5400');
+        const { accessory } = makeHarness({ '1': false }, SWITCHES, {}, [first, second]);
+        expect(accessory.services.filter(s => s.UUID === Service.Switch.UUID)).toEqual([first, second]);
+    });
+
     test('no switches without dpCountdown, or with noTimer', () => {
         const stale = makeService(Service.Switch.UUID, 'Boiler 30 min', 'run 1800');
         const { accessory } = makeHarness({ '1': false }, { runSwitches: [1800] }, {}, [stale]);
